@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Share your lessons · Vidya Subramanian Academy</title>
+<link rel="icon" href="../shared/vsa-logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Nunito:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="../shared/vsa.css">
+</head>
+<body>
+<main class="wrap" id="app"></main>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="../shared/config.js"></script>
+<script src="../shared/pathways.js"></script>
+<script>
+/* VSA Teacher Evaluation — trainee submission form.
+   The checklists come from ../shared/pathways.js; the script address from ../shared/config.js. */
+const CONFIG = window.VSA_CONFIG;
+const $ = s => document.querySelector(s);
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function toast(html){ const el=document.createElement("div"); el.className="toast"; el.innerHTML=html; $("#toasts").appendChild(el); setTimeout(()=>el.remove(),4200); }
+const newClientId = () => Date.now().toString(36)+Math.random().toString(36).slice(2,10);
+function post(body){
+  return fetch(CONFIG.SCRIPT_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(body),redirect:"follow"}).then(r=>r.json());
+}
+const FG = () => groupsOf(ui.form.programme||"carnatic",ui.form.instrument);
+const FL = () => lessonsOf(ui.form.programme||"carnatic",ui.form.instrument);
+
+/* ---------- trainee form (English; pathway-specific; links, not uploads) ---------- */
+function blankForm(){ const f={}; ALL_IDS.map(id=>({id})).forEach(l=>f[l.id]={link:"",notes:""}); return {name:"",email:"",programme:"",instrument:"",files:f,declare:false,shared:false,errors:{},missing:[]}; }
+const isComplete = l => linkOK(l,ui.form.files[l.id]);
+function groupProgress(g){ return {need:g.lessons.length, have:g.lessons.filter(isComplete).length}; }
+function renderTrainee(){
+  if(ui.done){
+    const t={name:ui.done.name,email:ui.done.email,programme:ui.done.label};
+    return `<div class="form"><div class="card dark">
+      <div class="eyebrow">Submission received</div>
+      <h1>Thank you, ${esc(t.name.split(" ")[0])}</h1>
+      <p class="lead">Your links for ${esc(t.programme)} have reached us. A confirmation is on its way to ${esc(t.email)}.</p></div>
+      <div class="card"><h2>That's all for now</h2><p class="muted" style="margin:8px 0 0">Please keep the folders and videos shared until you hear from us. Our team will be in touch with you by email. If you have any questions in the meantime, write to ${CONFIG.HUB_EMAIL}.</p>
+</div></div>`;
+  }
+  const f=ui.form, p=f.programme?pathway(f.programme):null;
+  return `<form class="form" id="tform" novalidate>
+    <div class="card dark">
+      <div class="eyebrow">New teacher onboarding</div>
+      <h1>Share your lessons</h1>
+      <p class="lead">Choose the programme you'll teach, then share one link for each lesson on its checklist. Please check every link before you submit.</p>
+    </div>
+    <div class="card">
+      <div class="secthead"><h2>About you</h2><span class="step">STEP 1 OF 2</span></div>
+      <div class="field"><label for="fname">Full name</label><input class="input ${f.errors.name?"err":""}" id="fname" value="${esc(f.name)}" autocomplete="name">${f.errors.name?`<span class="errmsg">Please add your name.</span>`:""}</div>
+      <div class="field"><label for="femail">Email</label><input class="input ${f.errors.email?"err":""}" id="femail" type="email" value="${esc(f.email)}" autocomplete="email"><span class="help">We'll send your confirmation here.</span>${f.errors.email?`<span class="errmsg">Please add a valid email.</span>`:""}</div>
+      <div class="field"><label for="fprog">Programme you'll teach</label>
+        <select class="input ${f.errors.programme?"err":""}" id="fprog"><option value="">Choose your programme…</option>${PATHWAYS.map(x=>`<option value="${x.id}" ${f.programme===x.id?"selected":""}>${x.name}</option>`).join("")}</select>
+        <span class="help">The checklist below changes with the programme you choose.</span>${f.errors.programme?`<span class="errmsg">Please choose your programme.</span>`:""}</div>
+      ${p&&p.askLanguage?`<div class="field"><label for="flang">Language you teach</label><input class="input ${f.errors.instrument?"err":""}" id="flang" value="${esc(f.instrument)}" placeholder="e.g. Tamil, Sanskrit, Hindi"><span class="help">If you teach more than one, list them all.</span>${f.errors.instrument?`<span class="errmsg">Please add the language you teach.</span>`:""}</div>`:""}
+      ${p&&p.instruments?`<div class="field"><label for="finst">Your instrument</label><select class="input ${f.errors.instrument?"err":""}" id="finst"><option value="">Choose your instrument…</option>${p.instruments.map(x=>`<option ${f.instrument===x?"selected":""}>${x}</option>`).join("")}</select>${f.errors.instrument?`<span class="errmsg">Please choose your instrument.</span>`:""}</div>`:""}
+    </div>
+    ${!p?`<div class="card empty"><h3>Your checklist will appear here</h3><p>Choose your programme above to see exactly what to share.</p></div>`
+      : !p.ready?`<div class="card empty"><h3>${p.name}</h3><p>The checklist for this programme is being prepared.</p><p class="eyebrow" style="margin-top:10px">Prototype: built next, one pathway at a time</p></div>`
+      : p.variants&&!f.instrument?`<div class="card empty"><h3>Choose your instrument</h3><p>Your checklist depends on the instrument you teach. Choose it above to see exactly what to share.</p></div>`
+      : pathwayForm(p)}
+  </form>`;
+}
+function pathwayForm(p){
+  const f=ui.form, PLs=FL(), have=PLs.filter(isComplete).length;
+  return `
+    <div class="card start">
+      <h3>Start here</h3>
+      <p class="muted" style="margin:6px 0 0">Read the instructions before you ${["vedicmath","languages"].includes(p.id)?"begin":"record"}. They cover how to ${["vedicmath","languages"].includes(p.id)?"prepare":"record"}, how to share, and ${PLs.length>1?`a checklist of the ${PLs.length} lessons to prepare`:"what to include"}.</p>
+      <div class="startbtns">
+        ${p.guide?`<a class="sbtn pdf" href="${p.guide}" target="_blank" rel="noopener">📄 <span><b>Download the instructions</b><small>${p.guidePages||2}-page PDF</small></span></a>`:""}
+        ${p.sample?`<a class="sbtn" href="${p.sample.url}" target="_blank" rel="noopener">🎧 <span><b>${p.sample.label}</b><small>Opens a Google Drive folder</small></span></a>`:""}
+      </div>
+      <ul class="short">${(p.shortBy?p.shortSets[p.shortBy[f.instrument]]:p.short||[]).map(x=>`<li>${x}</li>`).join("")}</ul>
+    </div>
+    <div class="card">
+      <div class="secthead"><h2>Your ${p.name} ${["vedicmath","languages"].includes(p.id)?"teaching material":"lessons"}</h2><span class="step">STEP 2 OF 2</span></div>
+      <p class="muted" style="margin:6px 0 0">${PLs.length>1?`${PLs.length} lessons${FG().length>1?` in ${FG().length} groups`:""}: one link per lesson. ${FG().length>1?"Open each group to add your links, in any order.":"Add your links in any order."}`:"Just one link for this programme."}</p>
+      <div class="progress" style="margin-top:12px"><span>${have} of ${PLs.length} link${PLs.length==1?"":"s"}</span><span class="bar"><i style="width:${have/PLs.length*100}%"></i></span></div>
+      ${FG().map((g,gi)=>groupBlock(g,gi)).join("")}
+    </div>
+    <div class="card">
+      <label class="declare"><input type="checkbox" id="fshared" ${f.shared?"checked":""}><span>I have set ${PLs.length>1?"every folder":"the folder"} to “Anyone with the link can view”${PLs.some(l=>l.kind==="video")?", and any YouTube videos to Public or Unlisted":""}.</span></label>
+      ${f.errors.shared?`<p class="errmsg">Please tick to confirm.</p>`:""}
+      <label class="declare" style="margin-top:10px"><input type="checkbox" id="fdecl" ${f.declare?"checked":""}><span>I confirm that ${["vedicmath","languages"].includes(f.programme)?"this teaching material is":`these recordings${PLs.some(l=>!l.noNotes||l.kind==="folder")?" and notation":""} are`} my own.</span></label>
+      ${f.errors.declare?`<p class="errmsg">Please tick to confirm.</p>`:""}
+      ${f.missing.length?`<p class="errmsg" style="margin-top:10px">Some lessons still need a valid link: ${f.missing.map(id=>esc(PLs.find(l=>l.id===id).name)).join(", ")}.</p>`:""}
+      <div class="actions"><button class="btn" type="submit" ${ui.sending?"disabled":""}>Submit my lessons</button><input type="text" name="website" id="fweb" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px">${ui.sending?`<span class="muted" style="font-weight:700">Sending…</span>`:""}${ui.sendError?`<p class="errmsg" style="width:100%">${esc(ui.sendError)}</p>`:""}</div>
+    </div>`;
+}
+function groupBlock(g,gi){
+  const open=ui.openGroups.has(g.id), pr=groupProgress(g), done=pr.have===pr.need, miss=g.lessons.some(l=>ui.form.missing.includes(l.id));
+  return `<section class="grp ${open?"open":""} ${miss?"miss":""}">
+    <button type="button" class="grp-h" data-grp="${g.id}" aria-expanded="${open}">
+      <span class="num ${done?"ok":""}">${done?"✓":gi+1}</span>
+      <span class="grp-t"><small>Group ${gi+1}${g.sub?` · ${g.sub}`:""}</small><b>${g.name}</b></span>
+      <span class="grp-p">${pr.have} / ${pr.need}</span><span class="chev">${open?"−":"+"}</span>
+    </button>
+    ${open?`<div class="grp-b">${g.lessons.map(lessonBlock).join("")}</div>`:""}
+  </section>`;
+}
+function linkHint(l,e){
+  if(!e.link) return "";
+  if(l.kind==="doc"){ return isDriveAny(e.link)?"":"Please paste a Google Drive link to your PDF or its folder."; }
+  if(l.kind==="video"&&l.ytOnly){ return isYT(e.link)?"":"Please paste a YouTube playlist link (youtube.com/playlist?list=…)."; }
+  if(l.kind==="video"){ if(isYT(e.link)||isDriveAny(e.link)) return ""; return "Please paste a YouTube link or a Google Drive link."; }
+  if(isDriveFolder(e.link)) return "";
+  if(isDriveAny(e.link)) return "That's a link to a single file. Please share the whole folder instead.";
+  return "Please paste a Google Drive folder link (it starts with drive.google.com/drive/folders/).";
+}
+function lessonBlock(l){
+  const e=ui.form.files[l.id], done=isComplete(l), miss=ui.form.missing.includes(l.id)&&!done, hint=linkHint(l,e), yt=l.kind==="video"&&!l.noNotes&&isYT(e.link);
+  const tags=[`<span class="tag">${l.reqText||l.req+" required"}</span>`, l.speeds?`<span class="tag">${l.speeds}</span>`:"", `<span class="tag ${l.kind==="video"?"yt":""}">${l.kind==="video"?(l.ytOnly?"Video · YouTube":"Video"):l.kind==="doc"?"Notes · PDF":(l.tagLabel||"Audio + notation")}</span>`].join("");
+  return `<div class="lesson ${done?"done":""} ${miss?"miss":""}" id="les-${l.id}">
+    <div class="lesson-h"><div style="flex:1"><h3>${l.name}</h3>${l.sub?`<small>${l.sub}</small>`:""}<div class="tags">${tags}</div></div><span class="lstat">${done?"✓ Link added":""}</span></div>
+    <div class="contents"><span class="k">${l.kind==="video"?(l.noNotes?"Your videos":"Your videos and notation"):l.kind==="doc"?"Your notes":"This folder should contain"}</span><ul>${l.contents.map(c=>`<li>${c}</li>`).join("")}</ul></div>
+    <div class="field" style="margin-top:10px"><label for="lk-${l.id}">${l.kind==="video"?(l.ytOnly?`YouTube playlist for your ${l.name.toLowerCase()}`:`Link to your ${l.name.toLowerCase()}${/lessons$/.test(l.name)?"":" videos"}`):l.kind==="doc"?"Link to your notes (PDF)":`Link to your ${l.name.toLowerCase()} folder`}</label>
+      <input class="input lk ${hint||(miss&&!e.link)?"err":""}" id="lk-${l.id}" data-lk="${l.id}" value="${esc(e.link)}" placeholder="${l.kind==="video"?(l.ytOnly?"https://youtube.com/playlist?list=…":"https://youtube.com/playlist?list=… or https://drive.google.com/drive/folders/…"):l.kind==="doc"?"https://drive.google.com/file/d/… or a folder link":"https://drive.google.com/drive/folders/…"}" inputmode="url" autocomplete="off">
+      ${l.linkHelp?`<span class="help">${l.linkHelp}</span>`:""}<span class="errmsg" data-hint="${l.id}">${esc(hint)}</span></div>
+    ${yt?`<div class="field"><label for="nt-${l.id}">Link to the notation (Google Drive)</label><input class="input lk ${e.notes&&!isDriveAny(e.notes)?"err":""}" id="nt-${l.id}" data-nt="${l.id}" value="${esc(e.notes)}" placeholder="https://drive.google.com/drive/folders/…" inputmode="url"><span class="help">YouTube can't hold the notation, so share it from Drive.</span></div>`:""}
+  </div>`;
+}
+function submitForm(ev_){
+  ev_.preventDefault(); const f=ui.form; f.errors={}; f.missing=[];
+  if(!f.name.trim()) f.errors.name=1;
+  if(!/^\S+@\S+\.\S+$/.test(f.email)) f.errors.email=1;
+  if(!f.programme) f.errors.programme=1;
+  const p=f.programme&&pathway(f.programme);
+  if(p&&!p.ready){ toast("This programme's checklist isn't ready yet"); return; }
+  if(p){ f.missing=FL().filter(l=>!isComplete(l)).map(l=>l.id); f.missing.forEach(id=>ui.openGroups.add(FL().find(l=>l.id===id).group.id));
+    if(!f.shared) f.errors.shared=1; if(!f.declare) f.errors.declare=1; if((p.instruments||p.askLanguage)&&!f.instrument.trim()) f.errors.instrument=1; }
+  if(Object.keys(f.errors).length||f.missing.length){ render(); toast(f.missing.length?`${f.missing.length} lesson${f.missing.length==1?"":"s"} still need a valid link`:"A few things still need attention"); return; }
+  const payload={action:"submit",clientId:ui.clientId,website:($("#fweb")||{}).value||"",name:f.name.trim(),email:f.email.trim(),
+    pkey:p.id,programme:p.name,instrument:(f.instrument||"").trim(),
+    lessons:FL().map(l=>({key:l.id,group:l.group.name,lesson:l.name,link:f.files[l.id].link.trim(),notes:(f.files[l.id].notes||"").trim()}))};
+  ui.sending=true; ui.sendError=""; render();
+  post(payload).then(res=>{
+    ui.sending=false;
+    if(!res.ok){ ui.sendError=(res.error||"Something went wrong.")+" Please try again, or write to "+CONFIG.HUB_EMAIL+"."; render(); return; }
+    ui.done={name:f.name.trim(),email:f.email.trim(),label:p.name+(f.instrument?` · ${f.instrument.trim()}`:"")};
+    ui.form=blankForm(); ui.openGroups=new Set(["g1"]); ui.clientId=newClientId(); render(); window.scrollTo(0,0);
+  }).catch(()=>{ ui.sending=false; ui.sendError="We couldn't reach the server. Please check your connection and try again, or write to "+CONFIG.HUB_EMAIL+"."; render(); });
+}
+function bindTrainee(){
+  const tf=$("#tform"); if(!tf) return;
+  tf.onsubmit=submitForm;
+  $("#fname").oninput=e=>ui.form.name=e.target.value;
+  $("#femail").oninput=e=>ui.form.email=e.target.value;
+  $("#fprog").onchange=e=>{ ui.form.programme=e.target.value; ui.form.instrument=""; ui.form.errors.programme=0; ui.form.missing=[]; render(); };
+  const fl=$("#flang"); if(fl) fl.oninput=e=>{ ui.form.instrument=e.target.value; };
+  const fi=$("#finst"); if(fi) fi.onchange=e=>{ ui.form.instrument=e.target.value; ui.form.errors.instrument=0; ui.form.missing=[]; ui.openGroups=new Set(["g1"]); keepScroll(render); };
+  const d=$("#fdecl"); if(d) d.onchange=e=>ui.form.declare=e.target.checked;
+  const sh=$("#fshared"); if(sh) sh.onchange=e=>ui.form.shared=e.target.checked;
+  document.querySelectorAll("[data-grp]").forEach(b=>b.onclick=()=>{ const g=b.dataset.grp; ui.openGroups.has(g)?ui.openGroups.delete(g):ui.openGroups.add(g); keepScroll(render); });
+  document.querySelectorAll("[data-lk]").forEach(inp=>{ const id=inp.dataset.lk, l=FL().find(x=>x.id===id);
+    inp.oninput=()=>{ ui.form.files[id].link=inp.value; };
+    inp.onchange=()=>{ ui.form.files[id].link=inp.value.trim(); ui.form.missing=ui.form.missing.filter(m=>m!==id||!isComplete(l));
+      // re-render only when the YouTube notation field needs to appear/disappear, or progress changes
+      keepScroll(render); const nx=document.getElementById("lk-"+id); };
+  });
+  document.querySelectorAll("[data-nt]").forEach(inp=>{ const id=inp.dataset.nt; inp.oninput=()=>{ ui.form.files[id].notes=inp.value; }; inp.onchange=()=>{ ui.form.files[id].notes=inp.value.trim(); keepScroll(render); }; });
+}
+function keepScroll(fn){ const y=window.scrollY; fn(); window.scrollTo(0,y); }
+
+
+let ui = {form:blankForm(), openGroups:new Set(["g1"]), clientId:newClientId(), sending:false, sendError:"", done:null};
+function render(){
+  $("#app").innerHTML = `<div class="brandbar"><div class="seal"><img alt="VSA logo" src="../shared/vsa-logo.png"></div><div><b>Vidya Subramanian Academy</b><span>New teacher onboarding · Lesson submission</span></div></div>` + renderTrainee();
+  bindTrainee();
+  const again=$("#again"); if(again) again.onclick=()=>{ ui.done=null; render(); };
+}
+if(!CONFIG || /PASTE_/.test(CONFIG.SCRIPT_URL)) console.warn("VSA: paste the Apps Script web app URL into shared/config.js");
+render();
+</script>
+</body>
+</html>

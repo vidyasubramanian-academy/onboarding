@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Evaluator dashboard · Vidya Subramanian Academy</title>
+<link rel="icon" href="../shared/vsa-logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,600&family=Nunito:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="../shared/vsa.css">
+<style>
+.savestate{font-size:13px;font-weight:700;color:var(--muted)}
+.savestate.ok{color:var(--good)} .savestate.err{color:var(--bad)}
+.topline{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+.loading{padding:60px 20px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<main class="wrap" id="app"><div class="loading">Loading your dashboard…</div></main>
+<div class="modal" id="modal" role="dialog" aria-modal="true"><div class="card" id="modalCard"></div></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<script src="../shared/config.js"></script>
+<script src="../shared/pathways.js"></script>
+<script>
+/* VSA Teacher Evaluation — evaluator dashboard.
+   Opened only through each evaluator's private link (…/evaluate/?k=KEY). The page holds no data:
+   it asks the Apps Script for this evaluator's trainees, and saves ratings back to the log sheet. */
+const CONFIG = window.VSA_CONFIG;
+const KEY = new URLSearchParams(location.search).get("k") || "";
+const $ = s => document.querySelector(s);
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function toast(html){ const el=document.createElement("div"); el.className="toast"; el.innerHTML=html; $("#toasts").appendChild(el); setTimeout(()=>el.remove(),4200); }
+const D = s => { const [y,m,d]=s.split("-").map(Number); return Date.UTC(y,m-1,d); };
+const diff = (a,b) => Math.round((D(a)-D(b))/864e5);
+const fmt = (s,long) => s ? new Date(D(s)).toLocaleDateString("en-GB",{weekday:long?"short":undefined,day:"numeric",month:"short",year:long?"numeric":undefined,timeZone:"UTC"}) : "";
+const R2K = r => r==="Satisfactory"?"ok":r==="Not yet satisfactory"?"no":"";
+
+let data=null, ui={open:null, evOpen:new Set(["g1"])};
+const pending = {}; // debounced saves
+
+function api(params){ return fetch(CONFIG.SCRIPT_URL+"?"+new URLSearchParams(params)).then(r=>r.json()); }
+function post(body){ return fetch(CONFIG.SCRIPT_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(Object.assign({k:KEY},body)),redirect:"follow"}).then(r=>r.json()); }
+
+function load(keepOpen){
+  return api({action:"evaluator",k:KEY}).then(res=>{
+    if(!res.ok){ showError(res.error==="invalid-key"?"invalid":"server", res.error); return; }
+    data=res; data.trainees.forEach(t=>t.lessons.forEach(l=>l.r=R2K(l.rating)));
+    if(!keepOpen) ui.open=null;
+    render();
+  }).catch(()=>showError("network"));
+}
+function showError(kind, detail){
+  const msg = kind==="invalid" ? "This link isn't valid. Please use the link in your assignment email."
+    : kind==="network" ? "We couldn't reach the server. Please check your connection and refresh the page."
+    : "Something went wrong loading your dashboard. Please refresh, or write to "+CONFIG.HUB_EMAIL+".";
+  $("#app").innerHTML = brand()+`<div class="card empty"><h3>${kind==="invalid"?"Link not recognised":"Please try again"}</h3><p>${esc(msg)}</p><p class="muted" style="font-size:13px">Questions: ${esc(CONFIG.HUB_EMAIL)}</p></div>`;
+}
+function brand(){ return `<div class="brandbar"><div class="seal"><img alt="VSA logo" src="../shared/vsa-logo.png"></div><div><b>Vidya Subramanian Academy</b><span>Evaluator dashboard</span></div></div>`; }
+
+function dueChip(t){
+  if(t.sent) return {txt:"Sent to Vidya "+fmt(t.sent),cls:"grey"};
+  if(!t.due) return {txt:"No due date",cls:"grey"};
+  const d=diff(t.due,data.today);
+  if(d<0) return {txt:`Overdue by ${-d} day${d==-1?"":"s"}`,cls:"red"};
+  if(d==0) return {txt:"Due today",cls:"red"};
+  if(d==1) return {txt:"Due tomorrow",cls:"amber"};
+  if(d<=7) return {txt:`Due in ${d} days`,cls:"amber"};
+  return {txt:`Due in ${d} days`,cls:"green"};
+}
+const rated = t => t.lessons.filter(l=>l.r).length;
+const label = t => t.programme+(t.detail?` · ${t.detail}`:"");
+
+function render(){
+  if(!data) return;
+  $("#app").innerHTML = brand() + (ui.open ? renderReview(data.trainees.find(t=>t.id===ui.open)) : renderDash());
+  bind();
+}
+function renderDash(){
+  const all=data.trainees, open=all.filter(t=>!t.sent).sort((a,b)=>(a.due||"9").localeCompare(b.due||"9")), done=all.filter(t=>t.sent);
+  const over=open.filter(t=>t.due&&diff(t.due,data.today)<0).length, week=open.filter(t=>{if(!t.due)return false;const d=diff(t.due,data.today);return d>=0&&d<=7}).length;
+  return `<div class="evhead topline"><div><div class="eyebrow">Evaluator dashboard</div><h1>Namaste, ${esc(data.evaluator.name.split(" ")[0])}</h1>
+      <p class="lead" style="margin-top:6px">Here's everyone you're evaluating. Take them in any order — the soonest due are at the top.</p></div>
+      <button class="btn ghost sm" id="refresh">↻ Refresh</button></div>
+    <div class="tiles">
+      <div class="tile"><div class="v">${open.length}</div><div class="l">To evaluate</div></div>
+      <div class="tile amber"><div class="v">${week}</div><div class="l">Due within 7 days</div></div>
+      <div class="tile ${over?"red":""}"><div class="v">${over}</div><div class="l">Overdue</div></div>
+      <div class="tile"><div class="v">${done.length}</div><div class="l">Sent to Vidya</div></div>
+    </div>
+    <div class="list">${open.length?open.map(tcard).join(""):`<div class="card empty"><h3>Nothing waiting for you</h3><p>When a new teacher is assigned to you, they'll appear here and you'll get one email.</p></div>`}</div>
+    ${done.length?`<div class="sub">Sent to Vidya</div><div class="list">${done.map(tcard).join("")}</div>`:""}`;
+}
+function tcard(t){
+  const c=dueChip(t), r=rated(t), n=t.lessons.length;
+  return `<div class="tcard ${c.cls}"><div>
+      <h3>${esc(t.name)}</h3>
+      <div class="meta"><span>${esc(label(t))}</span>${t.assigned?`<span>Assigned ${fmt(t.assigned)}</span>`:""}${t.due?`<span>Due ${fmt(t.due,1)}</span>`:""}</div>
+      <div class="meta" style="margin-top:8px;align-items:center"><span><span class="mini"><i style="width:${n?r/n*100:0}%"></i></span>${r} of ${n} lesson${n==1?"":"s"} reviewed</span></div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;align-items:flex-end">
+      <span class="due ${c.cls}">${c.cls==="red"?"⚠ ":""}${c.txt}</span>
+      <button class="btn sm ${t.sent?"ghost":""}" data-open="${esc(t.id)}">${t.sent?"View evaluation":r?"Continue evaluation":"Start evaluation"}</button>
+    </div></div>`;
+}
+function linkChip(u,text){ if(!u) return ""; const yt=isYT(u); return `<a class="nchip ${yt?"yt":"dr"}" href="${esc(/^https?:/i.test(u)?u:"https://"+u)}" target="_blank" rel="noopener noreferrer">${yt?"▶":"📁"} ${esc(text)} <span>↗</span></a>`; }
+function placeholderFor(t,l){
+  const p=t.pkey;
+  if(p==="slokas") return "Comments on pronunciation, clarity and accuracy against the text, and sruti if used";
+  if(p==="hindustani") return l&&l.id==="quiz"?"Comments on how clear and engaging the quizzes are for beginners":"Comments on sur, laya, clarity and accuracy against the notation";
+  if(p==="bharatanatyam") return "Comments on posture, footwork, hastas, rhythm and clarity of each adavu";
+  if(p==="yoga") return "Comments on alignment, breath, safe entry and exit, and clarity of each asana";
+  if(p==="vedicmath") return "Comments on clarity, accuracy, level for the students, and how well the material builds skills";
+  if(p==="languages") return "Comments on clarity, accuracy, level for the students, and how well it builds reading, writing and speaking";
+  if(p==="percussion") return "Comments on both hands, sruti and metronome balance, kalam and accuracy";
+  return "Comments on "+(p==="melodic"&&l&&l.kind==="video"?"fingering, ":"")+"sruti, kalam, gamaka and accuracy against the notation";
+}
+function reviewGroups(t){
+  let groups=[];
+  try{ groups=groupsOf(t.pkey,t.detail).map(g=>({id:g.id,name:g.name,sub:g.sub,lessons:g.lessons.map(cl=>({cfg:cl,s:t.lessons.find(x=>x.key===cl.id)})).filter(x=>x.s)})).filter(g=>g.lessons.length); }catch(e){}
+  const used=new Set(groups.flatMap(g=>g.lessons.map(x=>x.s.key)));
+  const rest=t.lessons.filter(x=>!used.has(x.key));
+  if(rest.length) groups.push({id:"gx",name:"Other lessons",lessons:rest.map(s=>({cfg:null,s}))});
+  return groups;
+}
+function renderReview(t){
+  const c=dueChip(t), r=rated(t), n=t.lessons.length, lock=!!t.sent, ready=r===n&&String(t.overall||"").trim();
+  const groups=reviewGroups(t);
+  const gHtml=groups.map((g,gi)=>{
+    const rr=g.lessons.filter(x=>x.s.r).length, open=ui.evOpen.has(g.id)||groups.length===1, done=rr===g.lessons.length;
+    return `<section class="grp ${open?"open":""}">
+      <button type="button" class="grp-h" data-evgrp="${g.id}" aria-expanded="${open}"><span class="num ${done?"ok":""}">${done?"✓":gi+1}</span>
+        <span class="grp-t"><small>Group ${gi+1}${g.sub?` · ${esc(g.sub)}`:""}</small><b>${esc(g.name)}</b></span><span class="grp-p">${rr} / ${g.lessons.length} rated</span><span class="chev">${open?"−":"+"}</span></button>
+      ${open?`<div class="grp-b">${g.lessons.map(x=>reviewLesson(t,x.cfg,x.s,lock)).join("")}</div>`:""}</section>`;}).join("");
+  return `<button class="link" id="back">← Back to dashboard</button>
+    <div class="card dark" style="margin-top:12px"><div class="review-top"><div><div class="eyebrow">Evaluating</div><h1>${esc(t.name)}</h1>
+      <p class="lead" style="margin-top:6px">${esc(label(t))} · submitted ${fmt(t.submitted,1)} · ${n} lesson${n==1?"":"s"}</p></div><span class="due ${c.cls}">${c.txt}</span></div></div>
+    ${lock?`<div class="locked">✓ Sent to Vidya on ${fmt(t.sent,1)}. This evaluation is now read-only.</div>`:`<p class="muted" style="margin:14px 2px 0">Each lesson links to the trainee's folder or videos, with a note of what it should contain. Open it, listen or watch alongside the notation, then give the lesson one rating. Your notes save as you go.</p>`}
+    <div style="margin-top:6px">${gHtml}</div>
+    <section class="rv"><h3>Overall</h3>
+      <div class="field"><label for="ov">Overall remarks <span class="muted" style="font-weight:600">(required)</span></label><textarea class="input" id="ov" ${lock?"readonly":""}>${esc(t.overall)}</textarea></div>
+      <div class="field"><label for="wo">Points to work on</label><textarea class="input" id="wo" ${lock?"readonly":""} placeholder="Optional — specific, kind and practical">${esc(t.workOn)}</textarea></div>
+    </section>
+    ${lock?"":`<div class="sendbar"><div><b id="ratedCount">${r} of ${n} lessons rated</b> <span class="savestate" id="saveState" style="color:var(--gold)"></span><div id="readyMsg" style="font-size:13px;color:var(--on-maroon-muted)">${ready?"Ready to send.":"Rate every lesson and add overall remarks to send."}</div></div>
+      <button class="btn" id="sendV" ${ready?"":"disabled"}>Send to Vidya →</button></div>`}`;
+}
+function reviewLesson(t,cfg,s,lock){
+  const kind=cfg?cfg.kind:"folder";
+  const main=kind==="video"?(isYT(s.link)?"Watch the videos on YouTube":"Open the videos in Drive"):kind==="doc"?"Open the notes":"Open folder in Drive";
+  return `<div class="rv">
+    <div class="lesson-h"><div style="flex:1"><h3>${esc(s.lesson)}</h3>${cfg&&cfg.sub?`<small class="muted">${esc(cfg.sub)}</small>`:""}${cfg?`<div class="tags"><span class="tag">${esc(cfg.reqText||cfg.req+" required")}</span>${cfg.speeds?`<span class="tag">${esc(cfg.speeds)}</span>`:""}</div>`:""}</div>
+      ${s.r?`<span class="lstat ${s.r==="ok"?"":"no"}">${s.r==="ok"?"✓ Satisfactory":"Not yet"}</span>`:""}</div>
+    <div class="rvlinks">${linkChip(s.link,main)}${s.notes?linkChip(s.notes,"Open the notation in Drive"):""}</div>
+    ${cfg?`<div class="contents"><span class="k">Should contain</span><ul>${cfg.contents.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
+    <div class="rate" role="radiogroup" aria-label="Rating for ${esc(s.lesson)}">
+      <button ${lock?"disabled":""} class="${s.r==="ok"?"sel-ok":""}" data-rate="${esc(t.id)}|${esc(s.key)}|ok">✓ Satisfactory</button>
+      <button ${lock?"disabled":""} class="${s.r==="no"?"sel-no":""}" data-rate="${esc(t.id)}|${esc(s.key)}|no">Not yet satisfactory</button></div>
+    <textarea class="input" ${lock?"readonly":""} data-comment="${esc(t.id)}|${esc(s.key)}" placeholder="${esc(placeholderFor(t,cfg))}… name a specific file if it helps, or note anything missing from the folder">${esc(s.comment)}</textarea>
+  </div>`;
+}
+
+function setSave(state){ const el=$("#saveState"); if(!el) return; el.className="savestate "+(state==="saved"?"ok":state==="error"?"err":""); el.textContent=state==="saving"?"· saving…":state==="saved"?"· saved":state==="error"?"· not saved — check your connection":""; if(state==="saved") el.style.color="var(--gold)"; }
+function doSave(body){
+  setSave("saving");
+  return post(body).then(res=>{ if(!res.ok){ setSave("error"); toast(esc(res.error||"Could not save")); return res; } setSave("saved"); return res; })
+    .catch(()=>{ setSave("error"); });
+}
+function debounce(key,fn,ms){ clearTimeout(pending[key]); pending[key]=setTimeout(()=>{ delete pending[key]; fn(); },ms); }
+function flushAll(){ Object.keys(pending).forEach(k=>{ /* timers fire on their own */ }); }
+function updateReady(t){
+  const r=rated(t), n=t.lessons.length, ok=r===n&&String(t.overall||"").trim();
+  const b=$("#sendV"); if(b) b.disabled=!ok;
+  const m=$("#readyMsg"); if(m) m.textContent=ok?"Ready to send.":"Rate every lesson and add overall remarks to send.";
+  const c=$("#ratedCount"); if(c) c.textContent=`${r} of ${n} lessons rated`;
+}
+function keepScroll(fn){ const y=window.scrollY; fn(); window.scrollTo(0,y); }
+
+function bind(){
+  const rf=$("#refresh"); if(rf) rf.onclick=()=>{ $("#app").innerHTML=brand()+'<div class="loading">Refreshing…</div>'; load(); };
+  document.querySelectorAll("[data-open]").forEach(b=>b.onclick=()=>{ ui.open=b.dataset.open; render(); window.scrollTo(0,0); });
+  const back=$("#back"); if(back) back.onclick=()=>{ ui.open=null; render(); };
+  document.querySelectorAll("[data-evgrp]").forEach(b=>b.onclick=()=>{ const g=b.dataset.evgrp; ui.evOpen.has(g)?ui.evOpen.delete(g):ui.evOpen.add(g); keepScroll(render); });
+  document.querySelectorAll("[data-rate]").forEach(b=>b.onclick=()=>{
+    const [id,key,v]=b.dataset.rate.split("|"); const t=data.trainees.find(x=>x.id===id), s=t.lessons.find(x=>x.key===key);
+    s.r=v; s.rating=v==="ok"?"Satisfactory":"Not yet satisfactory";
+    keepScroll(render); doSave({action:"saveLesson",id,key,rating:v});
+  });
+  document.querySelectorAll("[data-comment]").forEach(a=>a.oninput=()=>{
+    const [id,key]=a.dataset.comment.split("|"); const t=data.trainees.find(x=>x.id===id), s=t.lessons.find(x=>x.key===key);
+    s.comment=a.value; setSave("saving");
+    debounce("c-"+id+key,()=>doSave({action:"saveLesson",id,key,comment:s.comment}),1200);
+  });
+  const t=ui.open&&data.trainees.find(x=>x.id===ui.open);
+  const ov=$("#ov"), wo=$("#wo");
+  const saveOverall=()=>{ setSave("saving"); debounce("o-"+t.id,()=>doSave({action:"saveOverall",id:t.id,overall:t.overall,workOn:t.workOn}),1200); };
+  if(t&&ov&&!t.sent){ ov.oninput=()=>{ t.overall=ov.value; updateReady(t); saveOverall(); }; }
+  if(t&&wo&&!t.sent){ wo.oninput=()=>{ t.workOn=wo.value; saveOverall(); }; }
+  const sv=$("#sendV"); if(sv) sv.onclick=()=>confirmSend(t);
+}
+function confirmSend(t){
+  const rows=t.lessons.map(s=>`<tr><td><b>${esc(s.lesson)}</b></td><td class="${s.r}">${s.r==="ok"?"Satisfactory":"Not yet"}</td></tr>`).join("");
+  $("#modalCard").innerHTML=`<div class="eyebrow">Send to Vidya</div><h2>Ready to send ${esc(t.name.split(" ")[0])}'s evaluation?</h2>
+    <p class="muted">Vidya will receive your ratings, comments and points to work on. You won't be able to edit afterwards.</p>
+    <table class="sumtable">${rows}</table>
+    <div class="actions"><button class="btn" id="doSend">Send to Vidya</button><button class="btn ghost" id="cancelSend">Keep editing</button></div>`;
+  $("#modal").classList.add("on");
+  $("#cancelSend").onclick=()=>$("#modal").classList.remove("on");
+  $("#doSend").onclick=()=>{
+    const b=$("#doSend"); b.disabled=true; b.textContent="Sending…";
+    post({action:"send",id:t.id,overall:t.overall,workOn:t.workOn}).then(res=>{
+      $("#modal").classList.remove("on");
+      if(!res.ok){ toast(esc(res.error||"Could not send")); return; }
+      toast("✉ Sent to <b>Vidya</b>. Thank you!"); load(true).then(()=>window.scrollTo(0,0));
+    }).catch(()=>{ $("#modal").classList.remove("on"); toast("We couldn't reach the server. Please try again."); });
+  };
+}
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") $("#modal").classList.remove("on"); });
+window.addEventListener("beforeunload",e=>{ if(Object.keys(pending).length){ e.preventDefault(); e.returnValue=""; } });
+
+if(!KEY) showError("invalid"); else if(!CONFIG||/PASTE_/.test(CONFIG.SCRIPT_URL)) showError("server"); else load();
+</script>
+</body>
+</html>
